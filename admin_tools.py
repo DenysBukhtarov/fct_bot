@@ -110,6 +110,11 @@ async def admin_help(update: Update, context: ContextTypes.DEFAULT_TYPE):
         "/set — змінити тексти (розклад, ціни, реквізити…)",
         "/birthdays — дні народження",
         "",
+        "<b>Журнал (Google Таблиця):</b>",
+        "/sheet — підключити таблицю місяця",
+        "/attend — відмітити, хто був на тренуванні",
+        "/month — звіт за місяць: оплати, хто не заплатив",
+        "",
         "<b>У групі:</b> /poll — опитування «Хто буде на тренуванні», "
         "/warn /unwarn /warns — попередження, /stats — кількість учасників.",
         "",
@@ -539,7 +544,15 @@ async def tick(app) -> dict:
                     await send_user(bot, b["user_id"], text)
                     done["birthdays"] += 1
 
-        # 6) Раз на добу — видалення даних, строк зберігання яких минув
+        # 6) Журнал: абонемент за місяць не оплачено — нагадування підключеним батькам
+        try:
+            import journal
+
+            done["debt_reminders"] = await journal.debt_reminders(bot)
+        except Exception as e:
+            logger.error("Нагадування з журналу: %s", e)
+
+        # 7) Раз на добу — видалення даних, строк зберігання яких минув
         if await db.once(f"cleanup:{today.isoformat()}"):
             try:
                 removed = await db.cleanup(config.KEEP_BOOKINGS_DAYS, config.KEEP_PAYMENTS_DAYS,

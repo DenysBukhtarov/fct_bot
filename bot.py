@@ -43,6 +43,7 @@ import admin_tools
 import config
 import db
 import flows
+import journal
 import privacy
 from common import ADMIN_IDS, MAIN_MENU, MENU_TEXTS, get_text, is_admin, is_owner
 from storage import make_store
@@ -452,6 +453,7 @@ def build_app(request=None) -> Application:
     flows.register(app)
     admin_tools.register(app)
     privacy.register(app)
+    journal.register(app)
 
     # Група 0: загальні команди й меню
     app.add_handler(CommandHandler("start", start))

@@ -3,3 +3,5 @@ __pycache__/
 *.pyc
 venv/
 .venv/
+# Ключі Google — ніколи не в Git (репозиторій публічний)
+*.json

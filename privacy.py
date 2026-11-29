@@ -105,6 +105,11 @@ async def my_data(update: Update, context: ContextTypes.DEFAULT_TYPE):
         lines.append("\n<b>Дні народження:</b>")
         for b in d["birthdays"]:
             lines.append(f"• {h(b['name'])} — {b['day']:02d}.{b['month']:02d}")
+    if d.get("students"):
+        lines.append("\n<b>Підключені учні з журналу клубу:</b>")
+        status = {"approved": "підтверджено", "pending": "чекає підтвердження", "rejected": "відхилено"}
+        for st in d["students"]:
+            lines.append(f"• {h(st['name'])} ({h(st['sheet'])}) — {status.get(st['status'], st['status'])}")
     if d["warnings"]:
         total = sum(w["count"] for w in d["warnings"])
         lines.append(f"\nПопереджень антиспаму в групах: {total}")
@@ -129,8 +134,9 @@ async def delete_me(update: Update, context: ContextTypes.DEFAULT_TYPE):
     ]])
     await update.message.reply_text(
         "Видалити всі ваші дані з бота і відкликати згоду?\n\n"
-        "Буде видалено: записи (зокрема майбутні), квитанції, абонементи, дні народження, попередження. "
-        "Це не можна скасувати. Інформацію про оплачений абонемент тренер у боті більше не побачить.",
+        "Буде видалено: записи (зокрема майбутні), квитанції, абонементи, дні народження, підключення учнів, "
+        "попередження. Це не можна скасувати. Інформацію про оплачений абонемент тренер у боті більше не побачить.\n\n"
+        "Журнал оплат і відвідувань клубу (Google Таблиця) веде тренер — щодо записів у ньому напишіть тренеру.",
         reply_markup=kb,
     )
 

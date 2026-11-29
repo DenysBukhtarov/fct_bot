@@ -106,6 +106,19 @@ CREATE TABLE IF NOT EXISTS fct_warnings (
     PRIMARY KEY (chat_id, user_id)
 );
 
+-- Учні з журналу (Google Таблиця), підключені до Telegram-акаунта батьків / самого учня.
+-- Підключення підтверджує тренер (status: pending → approved / rejected).
+CREATE TABLE IF NOT EXISTS fct_students (
+    id         SERIAL PRIMARY KEY,
+    user_id    BIGINT NOT NULL,
+    sheet      TEXT NOT NULL,
+    name       TEXT NOT NULL,
+    status     TEXT NOT NULL DEFAULT 'pending',
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    UNIQUE (user_id, sheet, name)
+);
+ALTER TABLE fct_payments ADD COLUMN IF NOT EXISTS journal_at TIMESTAMPTZ;
+
 CREATE TABLE IF NOT EXISTS fct_kv (
     key        TEXT PRIMARY KEY,
     value      TEXT,
@@ -233,6 +246,8 @@ async def export_user_data(user_id: int) -> dict:
         "subscriptions": await _fetch(
             "SELECT * FROM fct_subscriptions WHERE user_id = %s ORDER BY id", (user_id,)),
         "birthdays": await _fetch("SELECT * FROM fct_birthdays WHERE user_id = %s ORDER BY id", (user_id,)),
+        "students": await _fetch("SELECT sheet, name, status FROM fct_students WHERE user_id = %s ORDER BY id",
+                                 (user_id,)),
         "warnings": await _fetch(
             "SELECT chat_id, count, updated_at FROM fct_warnings WHERE user_id = %s", (user_id,)),
     }
@@ -244,7 +259,7 @@ async def delete_user_data(user_id: int) -> dict:
     async with _pool.connection() as conn:
         async with conn.transaction():
             for table in ("fct_bookings", "fct_payments", "fct_subscriptions", "fct_birthdays",
-                          "fct_warnings", "fct_users"):
+                          "fct_students", "fct_warnings", "fct_users"):
                 cur = await conn.execute(f"DELETE FROM {table} WHERE user_id = %s", (user_id,))
                 counts[table] = cur.rowcount
     return counts
@@ -276,7 +291,7 @@ async def cleanup(bookings_days: int, payments_days: int, inactive_days: int) ->
                 (inactive_days,),
             )
             ids = [r[0] for r in await cur.fetchall()]
-            for table in ("fct_bookings", "fct_birthdays", "fct_warnings", "fct_users"):
+            for table in ("fct_bookings", "fct_birthdays", "fct_students", "fct_warnings", "fct_users"):
                 await conn.execute(f"DELETE FROM {table} WHERE user_id = ANY(%s)", (ids,))
             counts["inactive_users"] = len(ids)
             cur = await conn.execute(
@@ -518,6 +533,65 @@ def _long_types():
     import config
 
     return [t["key"] for t in config.SUBSCRIPTION_TYPES if t["days"] >= 7]
+
+
+# ---------- Учні з журналу ----------
+
+async def add_student_link(user_id, sheet, name):
+    return await _fetch(
+        """
+        INSERT INTO fct_students (user_id, sheet, name) VALUES (%s, %s, %s)
+        ON CONFLICT (user_id, sheet, name) DO UPDATE SET status = CASE
+            WHEN fct_students.status = 'approved' THEN 'approved' ELSE 'pending' END
+        RETURNING *
+        """,
+        (user_id, sheet, name),
+        one=True,
+    )
+
+
+async def get_student_link(link_id: int):
+    return await _fetch("SELECT * FROM fct_students WHERE id = %s", (link_id,), one=True)
+
+
+async def set_student_link_status(link_id: int, status: str):
+    return await _fetch(
+        "UPDATE fct_students SET status = %s WHERE id = %s AND status = 'pending' RETURNING *",
+        (status, link_id),
+        one=True,
+    )
+
+
+async def user_student_links(user_id: int, approved_only=True):
+    if approved_only:
+        return await _fetch(
+            "SELECT * FROM fct_students WHERE user_id = %s AND status = 'approved' ORDER BY id", (user_id,))
+    return await _fetch("SELECT * FROM fct_students WHERE user_id = %s ORDER BY id", (user_id,))
+
+
+async def delete_student_link(link_id: int, user_id: int):
+    await _exec("DELETE FROM fct_students WHERE id = %s AND user_id = %s", (link_id, user_id))
+
+
+async def approved_student_links():
+    return await _fetch("SELECT * FROM fct_students WHERE status = 'approved' ORDER BY id")
+
+
+async def get_payment(pid: int):
+    return await _fetch("SELECT * FROM fct_payments WHERE id = %s", (pid,), one=True)
+
+
+async def mark_payment_journal(pid: int) -> bool:
+    row = await _fetch(
+        "UPDATE fct_payments SET journal_at = now() WHERE id = %s AND journal_at IS NULL RETURNING id",
+        (pid,),
+        one=True,
+    )
+    return row is not None
+
+
+async def unmark_payment_journal(pid: int):
+    await _exec("UPDATE fct_payments SET journal_at = NULL WHERE id = %s", (pid,))
 
 
 # ---------- Дні народження ----------

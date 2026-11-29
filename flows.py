@@ -558,14 +558,14 @@ async def pay_start(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await ask_consent(update, "pay")
         return ConversationHandler.END
     begin_flow(context)
-    suggestions = []
+    suggestions = [link["name"] for link in await db.user_student_links(update.effective_user.id)]
     last = await db.last_booking_name(update.effective_user.id)
-    if last:
+    if last and last not in suggestions:
         suggestions.append(last)
     tg_name = update.effective_user.full_name
     if tg_name and tg_name not in suggestions:
         suggestions.append(tg_name)
-    kb = ReplyKeyboardMarkup([[s] for s in suggestions[:2]] + [[CANCEL_TEXT]], resize_keyboard=True)
+    kb = ReplyKeyboardMarkup([[s] for s in suggestions[:4]] + [[CANCEL_TEXT]], resize_keyboard=True)
     await message.reply_text(
         "✅ <b>Підтвердження оплати</b>\n\nЗа кого оплата? Напишіть ім'я та прізвище учня.",
         parse_mode=ParseMode.HTML,
@@ -670,7 +670,10 @@ async def admin_payment_decision(update: Update, context: ContextTypes.DEFAULT_T
     sub = await db.create_subscription(p["user_id"], p["student"], st, today_kyiv(), payment_id=pid)
     await q.answer("Оплату підтверджено")
     period = _period_text(sub)
-    await _edit_caption(q, f"{caption}\n\n<b>✅ {h(st['title'])} — {st['price']} грн</b>{period}")
+    import journal  # журнал клубу (Google Таблиця) — записуємо суму в рядок учня
+
+    note = await journal.record_payment(context.bot, p, st, q.message.chat_id)
+    await _edit_caption(q, f"{caption}\n\n<b>✅ {h(st['title'])} — {st['price']} грн</b>{period}{note}")
     await send_user(context.bot, p["user_id"],
                     f"✅ <b>Оплату підтверджено!</b>\n\n🙋 {h(p['student'])}\n🎫 {h(st['title'])} — "
                     f"{st['price']} грн{period}\n\nДякуємо! 🥊")
@@ -757,6 +760,16 @@ async def my_subscription(update: Update, context: ContextTypes.DEFAULT_TYPE):
     parts.append("\nОплатити: 🧾 Реквізити → ✅ Я оплатив")
 
     await update.message.reply_text("\n".join(parts), parse_mode=ParseMode.HTML, reply_markup=MAIN_MENU)
+
+    import journal
+
+    try:
+        jtext, jkb = await journal.my_journal(uid)
+    except Exception as e:
+        logger.warning("Журнал для «Мій абонемент»: %s", e)
+        jtext, jkb = None, None
+    if jtext:
+        await update.message.reply_text(jtext, parse_mode=ParseMode.HTML, reply_markup=jkb)
 
     if bookings:
         await update.message.reply_text("📅 <b>Найближчі записи:</b>", parse_mode=ParseMode.HTML)
