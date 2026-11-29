@@ -110,11 +110,19 @@ async def _request(method: str, path: str, **kwargs):
     async with httpx.AsyncClient(timeout=TIMEOUT) as client:
         r = await client.request(method, f"{API}{path}", headers={"Authorization": f"Bearer {token}"}, **kwargs)
     if r.status_code == 403 or r.status_code == 404:
+        body = r.text[:600]
+        logger.warning("Google Sheets %s %s -> %s: %s", method, path.split("?")[0], r.status_code, body)
+        if "SERVICE_DISABLED" in body or "has not been used" in body or "is disabled" in body:
+            raise SheetError(
+                "Google Sheets API не увімкнено в проєкті службового акаунта. "
+                "Google Cloud → проєкт FCT Bot → «Google Sheets API» → Enable, зачекайте 3–5 хвилин і спробуйте знову."
+            )
         raise SheetError(
             "Бот не має доступу до таблиці. Поділіться таблицею (кнопка «Поділитися» → «Редактор») "
             f"з адресою {service_email()} і перевірте посилання."
         )
     if r.status_code >= 400:
+        logger.warning("Google Sheets %s %s -> %s: %s", method, path.split("?")[0], r.status_code, r.text[:600])
         raise SheetError(f"Google Таблиці відповіли помилкою {r.status_code}. Спробуйте пізніше.")
     return r.json() if r.content else {}
 
