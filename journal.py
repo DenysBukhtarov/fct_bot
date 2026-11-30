@@ -701,6 +701,12 @@ async def my_journal(user_id: int):
         if is_subscription(s["kind"]):
             lines.append("✅ Абонемент за місяць оплачено" if total > 0 else
                          f"⚠️ Абонемент за {h(MONTHS[month[1]] if month else 'місяць')} ще не оплачено")
+        try:
+            import ranks
+
+            lines += await ranks.student_ranks_text(s["name"])
+        except Exception as e:
+            logger.warning("Звання для «Мій абонемент»: %s", e)
         buttons.append([InlineKeyboardButton(f"Відключити {link['name'][:20]}", callback_data=f"jlu:{link['id']}")])
     buttons.append(add_btn)
     return "\n".join(lines), InlineKeyboardMarkup(buttons)

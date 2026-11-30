@@ -771,6 +771,15 @@ async def my_subscription(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if jtext:
         await update.message.reply_text(jtext, parse_mode=ParseMode.HTML, reply_markup=jkb)
 
+    try:
+        import comps
+
+        ctext = await comps.my_comps_text(uid)
+        if ctext:
+            await update.message.reply_text(ctext, parse_mode=ParseMode.HTML)
+    except Exception as e:
+        logger.warning("Змагання для «Мій абонемент»: %s", e)
+
     if bookings:
         await update.message.reply_text("📅 <b>Найближчі записи:</b>", parse_mode=ParseMode.HTML)
         for b in bookings[:5]:

@@ -40,11 +40,17 @@ from telegram.helpers import escape_markdown
 from telegram.warnings import PTBUserWarning
 
 import admin_tools
+import checkin
+import comps
 import config
 import db
 import flows
 import journal
+import newmonth
 import privacy
+import ranks
+import tabel
+import timetable
 from common import ADMIN_IDS, MAIN_MENU, MENU_TEXTS, get_text, is_admin, is_owner
 from storage import make_store
 
@@ -176,6 +182,10 @@ async def handle_menu_button(update: Update, context: ContextTypes.DEFAULT_TYPE)
         return
     if text in TEXT_BUTTONS:
         await reply_text_key(update.message, TEXT_BUTTONS[text])
+        if TEXT_BUTTONS[text] == "schedule":
+            extra = await timetable.upcoming_cancellations_text()
+            if extra:
+                await update.message.reply_text(extra, parse_mode=ParseMode.HTML)
 
 
 async def private_fallback(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -454,6 +464,12 @@ def build_app(request=None) -> Application:
     admin_tools.register(app)
     privacy.register(app)
     journal.register(app)
+    checkin.register(app)
+    newmonth.register(app)
+    tabel.register(app)
+    timetable.register(app)
+    comps.register(app)
+    ranks.register(app)
 
     # Група 0: загальні команди й меню
     app.add_handler(CommandHandler("start", start))

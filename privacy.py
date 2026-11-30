@@ -110,6 +110,10 @@ async def my_data(update: Update, context: ContextTypes.DEFAULT_TYPE):
         status = {"approved": "підтверджено", "pending": "чекає підтвердження", "rejected": "відхилено"}
         for st in d["students"]:
             lines.append(f"• {h(st['name'])} ({h(st['sheet'])}) — {status.get(st['status'], st['status'])}")
+    if d.get("competitions"):
+        lines.append("\n<b>Записи на змагання:</b>")
+        for c in d["competitions"][-10:]:
+            lines.append(f"• {h(c['name'])} — {h(c['title'])}, {fmt_date(c['day'])}")
     if d["warnings"]:
         total = sum(w["count"] for w in d["warnings"])
         lines.append(f"\nПопереджень антиспаму в групах: {total}")

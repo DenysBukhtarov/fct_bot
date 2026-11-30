@@ -124,6 +124,54 @@ CREATE TABLE IF NOT EXISTS fct_kv (
     value      TEXT,
     created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+
+-- Скасовані тренування груп журналу
+CREATE TABLE IF NOT EXISTS fct_cancellations (
+    id         SERIAL PRIMARY KEY,
+    sheet      TEXT NOT NULL,
+    day        DATE NOT NULL,
+    reason     TEXT,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    UNIQUE (sheet, day)
+);
+
+-- Змагання і записи на них
+CREATE TABLE IF NOT EXISTS fct_comps (
+    id           SERIAL PRIMARY KEY,
+    title        TEXT NOT NULL,
+    day          DATE NOT NULL,
+    place        TEXT,
+    fee          INTEGER NOT NULL DEFAULT 0,
+    deadline     DATE,
+    sheets       TEXT NOT NULL DEFAULT '',
+    info         TEXT,
+    status       TEXT NOT NULL DEFAULT 'open',
+    created_at   TIMESTAMPTZ NOT NULL DEFAULT now(),
+    announced_at TIMESTAMPTZ
+);
+CREATE TABLE IF NOT EXISTS fct_comp_regs (
+    id         SERIAL PRIMARY KEY,
+    comp_id    INTEGER NOT NULL REFERENCES fct_comps(id) ON DELETE CASCADE,
+    user_id    BIGINT NOT NULL,
+    name       TEXT NOT NULL,
+    sheet      TEXT,
+    paid       BOOLEAN NOT NULL DEFAULT false,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    UNIQUE (comp_id, name)
+);
+
+-- Атестації: історія поясів / праджіадів / розрядів учнів журналу
+CREATE TABLE IF NOT EXISTS fct_ranks (
+    id         SERIAL PRIMARY KEY,
+    sheet      TEXT NOT NULL,
+    name       TEXT NOT NULL,
+    system     TEXT NOT NULL,
+    rank       TEXT NOT NULL,
+    day        DATE NOT NULL,
+    next_day   DATE,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS fct_ranks_name ON fct_ranks (name);
 """
 
 _pool = None
@@ -250,6 +298,9 @@ async def export_user_data(user_id: int) -> dict:
                                  (user_id,)),
         "warnings": await _fetch(
             "SELECT chat_id, count, updated_at FROM fct_warnings WHERE user_id = %s", (user_id,)),
+        "competitions": await _fetch(
+            """SELECT c.title, c.day, r.name, r.paid FROM fct_comp_regs r JOIN fct_comps c ON c.id = r.comp_id
+               WHERE r.user_id = %s ORDER BY r.id""", (user_id,)),
     }
 
 
@@ -259,7 +310,7 @@ async def delete_user_data(user_id: int) -> dict:
     async with _pool.connection() as conn:
         async with conn.transaction():
             for table in ("fct_bookings", "fct_payments", "fct_subscriptions", "fct_birthdays",
-                          "fct_students", "fct_warnings", "fct_users"):
+                          "fct_students", "fct_warnings", "fct_comp_regs", "fct_users"):
                 cur = await conn.execute(f"DELETE FROM {table} WHERE user_id = %s", (user_id,))
                 counts[table] = cur.rowcount
     return counts
@@ -291,12 +342,20 @@ async def cleanup(bookings_days: int, payments_days: int, inactive_days: int) ->
                 (inactive_days,),
             )
             ids = [r[0] for r in await cur.fetchall()]
-            for table in ("fct_bookings", "fct_birthdays", "fct_students", "fct_warnings", "fct_users"):
+            for table in ("fct_bookings", "fct_birthdays", "fct_students", "fct_warnings", "fct_comp_regs",
+                          "fct_users"):
                 await conn.execute(f"DELETE FROM {table} WHERE user_id = ANY(%s)", (ids,))
             counts["inactive_users"] = len(ids)
             cur = await conn.execute(
                 "DELETE FROM fct_kv WHERE created_at < now() - interval '400 days'")
             counts["kv"] = cur.rowcount
+            # Змагання (разом із записами) — через рік після дати; скасування — через 400 днів
+            cur = await conn.execute(
+                "DELETE FROM fct_comps WHERE day < current_date - %s::int", (bookings_days,))
+            counts["comps"] = cur.rowcount
+            cur = await conn.execute(
+                "DELETE FROM fct_cancellations WHERE day < current_date - 400")
+            counts["cancellations"] = cur.rowcount
     return counts
 
 
@@ -689,4 +748,176 @@ async def stats(today: date):
         """,
         {"week": week_ago, "month": today - timedelta(days=30)},
         one=True,
+    )
+
+
+# ---------- Скасовані тренування ----------
+
+async def add_cancellation(sheet: str, day: date, reason: str | None) -> bool:
+    row = await _fetch(
+        """
+        INSERT INTO fct_cancellations (sheet, day, reason) VALUES (%s, %s, %s)
+        ON CONFLICT (sheet, day) DO NOTHING RETURNING id
+        """,
+        (sheet, day, reason),
+        one=True,
+    )
+    return row is not None
+
+
+async def remove_cancellation(cid: int):
+    return await _fetch("DELETE FROM fct_cancellations WHERE id = %s RETURNING *", (cid,), one=True)
+
+
+async def cancellations_between(start: date, end: date):
+    return await _fetch(
+        "SELECT * FROM fct_cancellations WHERE day BETWEEN %s AND %s ORDER BY day, sheet", (start, end))
+
+
+async def is_cancelled(sheet: str, day: date) -> bool:
+    row = await _fetch("SELECT 1 AS x FROM fct_cancellations WHERE sheet = %s AND day = %s",
+                       (sheet, day), one=True)
+    return row is not None
+
+
+async def links_for_sheets(sheets: list[str]):
+    """Підтверджені підключення учнів у вказаних групах (для сповіщень батькам)."""
+    return await _fetch(
+        "SELECT * FROM fct_students WHERE status = 'approved' AND sheet = ANY(%s) ORDER BY id", (sheets,))
+
+
+# ---------- Змагання ----------
+
+async def create_comp(c: dict) -> dict:
+    return await _fetch(
+        """
+        INSERT INTO fct_comps (title, day, place, fee, deadline, sheets, info)
+        VALUES (%(title)s, %(day)s, %(place)s, %(fee)s, %(deadline)s, %(sheets)s, %(info)s)
+        RETURNING *
+        """,
+        c,
+        one=True,
+    )
+
+
+async def get_comp(cid: int):
+    return await _fetch("SELECT * FROM fct_comps WHERE id = %s", (cid,), one=True)
+
+
+async def list_comps(include_closed=False, today: date | None = None):
+    if include_closed:
+        return await _fetch("SELECT * FROM fct_comps ORDER BY day DESC, id DESC LIMIT 20")
+    return await _fetch(
+        "SELECT * FROM fct_comps WHERE status = 'open' AND day >= %s ORDER BY day, id",
+        (today or date.today(),))
+
+
+async def set_comp_status(cid: int, status: str):
+    return await _fetch("UPDATE fct_comps SET status = %s WHERE id = %s RETURNING *", (status, cid), one=True)
+
+
+async def mark_comp_announced(cid: int) -> bool:
+    row = await _fetch(
+        "UPDATE fct_comps SET announced_at = now() WHERE id = %s AND announced_at IS NULL RETURNING id",
+        (cid,), one=True)
+    return row is not None
+
+
+async def comp_register(comp_id: int, user_id: int, name: str, sheet: str | None):
+    """Повертає (запис, створено_зараз). Якщо учня вже записав інший користувач — (запис, False)."""
+    row = await _fetch(
+        """
+        INSERT INTO fct_comp_regs (comp_id, user_id, name, sheet) VALUES (%s, %s, %s, %s)
+        ON CONFLICT (comp_id, name) DO NOTHING RETURNING *
+        """,
+        (comp_id, user_id, name, sheet),
+        one=True,
+    )
+    if row:
+        return row, True
+    existing = await _fetch("SELECT * FROM fct_comp_regs WHERE comp_id = %s AND name = %s",
+                            (comp_id, name), one=True)
+    return existing, False
+
+
+async def comp_regs(comp_id: int):
+    return await _fetch(
+        """
+        SELECT r.*, u.username, u.first_name FROM fct_comp_regs r
+        LEFT JOIN fct_users u ON u.user_id = r.user_id
+        WHERE r.comp_id = %s ORDER BY r.sheet NULLS LAST, r.name
+        """,
+        (comp_id,),
+    )
+
+
+async def get_comp_reg(rid: int):
+    return await _fetch("SELECT * FROM fct_comp_regs WHERE id = %s", (rid,), one=True)
+
+
+async def user_comp_regs(user_id: int, today: date):
+    return await _fetch(
+        """
+        SELECT r.*, c.title, c.day, c.place, c.fee FROM fct_comp_regs r JOIN fct_comps c ON c.id = r.comp_id
+        WHERE r.user_id = %s AND c.day >= %s ORDER BY c.day
+        """,
+        (user_id, today),
+    )
+
+
+async def delete_comp_reg(rid: int, user_id: int | None = None):
+    if user_id is None:
+        return await _fetch("DELETE FROM fct_comp_regs WHERE id = %s RETURNING *", (rid,), one=True)
+    return await _fetch("DELETE FROM fct_comp_regs WHERE id = %s AND user_id = %s RETURNING *",
+                        (rid, user_id), one=True)
+
+
+async def toggle_comp_paid(rid: int):
+    return await _fetch("UPDATE fct_comp_regs SET paid = NOT paid WHERE id = %s RETURNING *", (rid,), one=True)
+
+
+async def comps_on(day: date):
+    return await _fetch("SELECT * FROM fct_comps WHERE day = %s AND status <> 'cancelled'", (day,))
+
+
+# ---------- Атестації ----------
+
+async def add_rank(sheet: str, name: str, system: str, rank: str, day: date, next_day: date | None) -> dict:
+    return await _fetch(
+        """
+        INSERT INTO fct_ranks (sheet, name, system, rank, day, next_day)
+        VALUES (%s, %s, %s, %s, %s, %s) RETURNING *
+        """,
+        (sheet, name, system, rank, day, next_day),
+        one=True,
+    )
+
+
+async def ranks_of(name: str):
+    return await _fetch("SELECT * FROM fct_ranks WHERE name = %s ORDER BY day DESC, id DESC", (name,))
+
+
+async def delete_rank(rid: int):
+    return await _fetch("DELETE FROM fct_ranks WHERE id = %s RETURNING *", (rid,), one=True)
+
+
+async def current_ranks():
+    """Останнє звання кожного учня в кожній системі."""
+    return await _fetch(
+        """
+        SELECT DISTINCT ON (name, system) * FROM fct_ranks
+        ORDER BY name, system, day DESC, id DESC
+        """
+    )
+
+
+async def attestations_due(until: date):
+    """Учні, у яких наступна атестація до вказаної дати (за останнім записом у кожній системі)."""
+    return await _fetch(
+        """
+        SELECT * FROM (
+            SELECT DISTINCT ON (name, system) * FROM fct_ranks ORDER BY name, system, day DESC, id DESC
+        ) last WHERE next_day IS NOT NULL AND next_day <= %s ORDER BY next_day, name
+        """,
+        (until,),
     )

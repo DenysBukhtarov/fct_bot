@@ -114,6 +114,14 @@ async def admin_help(update: Update, context: ContextTypes.DEFAULT_TYPE):
         "/sheet — підключити таблицю місяця",
         "/attend — відмітити, хто був на тренуванні",
         "/month — звіт за місяць: оплати, хто не заплатив",
+        "/newmonth — підготувати журнал до нового місяця",
+        "/tabel — табель для ДЮСШ (Excel + PDF)",
+        "/qr — QR-код для відмітки в залі",
+        "",
+        "<b>Тренування й клуб:</b>",
+        "/off — скасувати тренування (бот повідомить батьків)",
+        "/comp — змагання: оголошення, запис, внески, список",
+        "/rank — атестації: пояси, праджіади, розряди",
         "",
         "<b>У групі:</b> /poll — опитування «Хто буде на тренуванні», "
         "/warn /unwarn /warns — попередження, /stats — кількість учасників.",
@@ -551,6 +559,14 @@ async def tick(app) -> dict:
             done["debt_reminders"] = await journal.debt_reminders(bot)
         except Exception as e:
             logger.error("Нагадування з журналу: %s", e)
+
+        # 6b) Новий місяць журналу, змагання завтра, атестації (щопонеділка)
+        for key, mod_name in (("newmonth_remind", "newmonth"), ("comp_eve", "comps"), ("attest", "ranks")):
+            try:
+                mod = __import__(mod_name)
+                done[key] = await mod.remind(bot)
+            except Exception as e:
+                logger.error("Нагадування %s: %s", mod_name, e)
 
         # 7) Раз на добу — видалення даних, строк зберігання яких минув
         if await db.once(f"cleanup:{today.isoformat()}"):

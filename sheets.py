@@ -223,8 +223,17 @@ async def read_groups(sheet_id: str, use_cache=True) -> dict:
     cached = _values_cache.get(key)
     if use_cache and cached and time.time() - cached[0] < VALUES_TTL:
         return cached[1]
+    result = await read_tabs(sheet_id, [(t, t) for t in group_titles()], with_month=True)
+    _values_cache[key] = (time.time(), result)
+    return result
+
+
+async def read_tabs(sheet_id: str, tabs: list[tuple[str, str]], with_month=False) -> dict:
+    """Читає аркуші груп. tabs: [(назва групи, назва аркуша)] — аркуш може бути архівним."""
     first, last = config.SHEET_FIRST_ROW, config.SHEET_LAST_ROW
-    ranges = [f"{quoted(t)}!A{first}:AH{last}" for t in group_titles()] + [config.SHEET_MONTH_CELL]
+    ranges = [f"{quoted(tab)}!A{first}:AH{last}" for _, tab in tabs]
+    if with_month:
+        ranges.append(config.SHEET_MONTH_CELL)
     data = await _request(
         "GET", f"/spreadsheets/{sheet_id}/values:batchGet",
         params=[("ranges", r) for r in ranges] + [("valueRenderOption", "UNFORMATTED_VALUE"),
@@ -232,7 +241,7 @@ async def read_groups(sheet_id: str, use_cache=True) -> dict:
     )
     vrs = data.get("valueRanges", [])
     result = {"groups": {}, "month": None}
-    for title, vr in zip(group_titles(), vrs):
+    for (title, _tab), vr in zip(tabs, vrs):
         students = []
         for i, row in enumerate(vr.get("values", [])):
             name = str(row[0]).strip() if len(row) > 0 and row[0] is not None else ""
@@ -251,10 +260,9 @@ async def read_groups(sheet_id: str, use_cache=True) -> dict:
                              "days": days, "other": other or 0.0})
         result["groups"][title] = students
     # Місяць журналу: серійне число дати Excel/Sheets або текст
-    if len(vrs) > len(group_titles()):
+    if with_month and len(vrs) > len(tabs):
         vals = vrs[-1].get("values") or [[None]]
         result["month"] = _to_month(vals[0][0] if vals and vals[0] else None)
-    _values_cache[key] = (time.time(), result)
     return result
 
 
@@ -347,3 +355,62 @@ async def check_sheet(sheet_id: str) -> dict:
         info["groups"] = {t: len(v) for t, v in groups["groups"].items()}
         info["month"] = groups["month"]
     return info
+
+
+# ---------- Структура таблиці, архів місяців ----------
+
+def archive_title(title: str, month: tuple[int, int]) -> str:
+    """«ТБ-1 (6-11)» + (2026, 11) → «ТБ-1 (6-11) · 11.2026»."""
+    return f"{title} · {month[1]:02d}.{month[0]}"
+
+
+def date_serial(d: date) -> int:
+    return d.toordinal() - date(1899, 12, 30).toordinal()
+
+
+async def spreadsheet_meta(sheet_id: str) -> dict:
+    """{title, sheets: [{title, id, hidden, index}]}"""
+    meta = await _request(
+        "GET", f"/spreadsheets/{sheet_id}",
+        params={"fields": "properties.title,sheets.properties(sheetId,title,hidden,index)"})
+    out = []
+    for sh in meta.get("sheets", []):
+        p = sh.get("properties", {})
+        out.append({"title": p.get("title", ""), "id": p.get("sheetId"), "hidden": bool(p.get("hidden")),
+                    "index": p.get("index", 0)})
+    return {"title": meta.get("properties", {}).get("title", ""), "sheets": out}
+
+
+def archived_months(meta: dict) -> list[tuple[int, int]]:
+    """Місяці, для яких в таблиці є архівні аркуші всіх груп (нові спершу)."""
+    titles = {s["title"] for s in meta["sheets"]}
+    months = set()
+    for t in titles:
+        m = re.search(r" · (\d{2})\.(\d{4})$", t)
+        if m:
+            months.add((int(m.group(2)), int(m.group(1))))
+    ok = [mo for mo in months if all(archive_title(g, mo) in titles for g in group_titles())]
+    return sorted(ok, reverse=True)
+
+
+async def batch_update(sheet_id: str, requests: list[dict]) -> dict:
+    if not requests:
+        return {}
+    res = await _request("POST", f"/spreadsheets/{sheet_id}:batchUpdate", json={"requests": requests})
+    invalidate()
+    return res
+
+
+async def read_formulas(sheet_id: str, ranges: list[str]) -> list[list[list]]:
+    """Значення як ввели (формули — текстом «=…»)."""
+    data = await _request(
+        "GET", f"/spreadsheets/{sheet_id}/values:batchGet",
+        params=[("ranges", r) for r in ranges] + [("valueRenderOption", "FORMULA")],
+    )
+    return [vr.get("values", []) for vr in data.get("valueRanges", [])]
+
+
+async def clear_ranges(sheet_id: str, ranges: list[str]):
+    for i in range(0, len(ranges), 500):
+        await _request("POST", f"/spreadsheets/{sheet_id}/values:batchClear", json={"ranges": ranges[i:i + 500]})
+    invalidate()
