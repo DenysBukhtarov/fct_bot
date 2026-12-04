@@ -113,7 +113,8 @@ async def admin_help(update: Update, context: ContextTypes.DEFAULT_TYPE):
         "<b>Журнал (Google Таблиця):</b>",
         "/sheet — підключити таблицю місяця",
         "/attend — відмітити, хто був на тренуванні",
-        "/month — звіт за місяць: оплати, хто не заплатив",
+        "/day — звіт за день: оплати й відвідування (◀ ▶ — інші дні)",
+        "/month — звіт за місяць: оплати, хто не заплатив (◀ — минулі місяці)",
         "/newmonth — підготувати журнал до нового місяця",
         "/tabel — табель для ДЮСШ (Excel + PDF)",
         "/qr — QR-код для відмітки в залі",
@@ -561,7 +562,7 @@ async def tick(app) -> dict:
             logger.error("Нагадування з журналу: %s", e)
 
         # 6b) Новий місяць журналу, змагання завтра, атестації (щопонеділка)
-        for key, mod_name in (("newmonth_remind", "newmonth"), ("comp_eve", "comps"), ("attest", "ranks")):
+        for key, mod_name in (("newmonth_remind", "newmonth"), ("comp_eve", "comps"), ("attest", "ranks"), ("day_report", "reports")):
             try:
                 mod = __import__(mod_name)
                 done[key] = await mod.remind(bot)

@@ -370,8 +370,19 @@ async def cmd_month(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not sid:
         return
     text = month_report(data)
-    for chunk in _chunks(text):
-        await update.message.reply_text(chunk, parse_mode=ParseMode.HTML, disable_web_page_preview=True)
+    kb = None
+    try:
+        import reports
+
+        months = await reports.available_months(sid)
+        if data.get("month"):
+            kb = reports.month_keyboard(data["month"], months)
+    except Exception as e:  # кнопки — не головне, звіт показуємо в будь-якому разі
+        logger.warning("Кнопки місяців: %s", e)
+    chunks = list(_chunks(text))
+    for i, chunk in enumerate(chunks):
+        await update.message.reply_text(chunk, parse_mode=ParseMode.HTML, disable_web_page_preview=True,
+                                        reply_markup=kb if i == len(chunks) - 1 else None)
 
 
 def month_report(data: dict, debtors_only=False) -> str:

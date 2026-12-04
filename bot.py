@@ -49,6 +49,7 @@ import journal
 import newmonth
 import privacy
 import ranks
+import reports
 import tabel
 import timetable
 from common import ADMIN_IDS, MAIN_MENU, MENU_TEXTS, get_text, is_admin, is_owner
@@ -470,6 +471,7 @@ def build_app(request=None) -> Application:
     timetable.register(app)
     comps.register(app)
     ranks.register(app)
+    reports.register(app)
 
     # Група 0: загальні команди й меню
     app.add_handler(CommandHandler("start", start))
