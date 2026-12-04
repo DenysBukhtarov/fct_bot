@@ -177,15 +177,79 @@ def name_matches(query: str, candidate: str) -> bool:
     return q == c or sorted(q.split()) == sorted(c.split())
 
 
+# Латиниця → кирилиця (зворотна транслітерація, щоб нік «vika.piatnychuk» знаходив «Пятничук Вікторія»)
+_LAT_MULTI = [
+    ("shch", "щ"), ("zgh", "зг"), ("kh", "х"), ("zh", "ж"), ("ts", "ц"), ("ch", "ч"), ("sh", "ш"),
+    ("ya", "я"), ("ia", "я"), ("yu", "ю"), ("iu", "ю"), ("ye", "є"), ("ie", "є"), ("yi", "ї"),
+    ("yo", "йо"), ("jo", "йо"), ("ja", "я"), ("ju", "ю"),
+]
+_LAT_ONE = {
+    "a": "а", "b": "б", "v": "в", "h": "г", "g": "г", "d": "д", "e": "е", "z": "з", "y": "и",
+    "i": "і", "j": "й", "k": "к", "l": "л", "m": "м", "n": "н", "o": "о", "p": "п", "r": "р",
+    "s": "с", "t": "т", "u": "у", "f": "ф", "c": "к", "w": "в", "x": "кс", "q": "к",
+}
+
+
+def lat_to_cyr(text: str) -> str:
+    s = (text or "").lower()
+    out, i = [], 0
+    while i < len(s):
+        for lat, cyr in _LAT_MULTI:
+            if s.startswith(lat, i):
+                out.append(cyr)
+                i += len(lat)
+                break
+        else:
+            out.append(_LAT_ONE.get(s[i], s[i]))
+            i += 1
+    return "".join(out)
+
+
+def _plain(name: str) -> str:
+    """Для порівняння: без апострофів, «_» і цифр (ніки на кшталт vika_piatnychuk2010)."""
+    s = norm_name(name).replace("'", "").replace("_", " ")
+    s = re.sub(r"\d+", " ", s)
+    return " ".join(s.split())
+
+
+def _variants(name: str) -> list[str]:
+    base = _plain(name)
+    out = [base] if base else []
+    if re.search(r"[a-z]", base):
+        cyr = _plain(lat_to_cyr(base))
+        if cyr and cyr not in out:
+            out.append(cyr)
+    return out
+
+
 def similar(query: str, candidate: str) -> float:
+    """0..1: наскільки ім'я з бота схоже на ім'я в журналі (порядок слів, латиниця, апострофи — не важливі)."""
     from difflib import SequenceMatcher
 
-    q, c = norm_name(query), norm_name(candidate)
-    if not q or not c:
+    c = _plain(candidate)
+    if not c:
         return 0.0
-    a = SequenceMatcher(None, q, c).ratio()
-    b = SequenceMatcher(None, " ".join(sorted(q.split())), " ".join(sorted(c.split()))).ratio()
-    return max(a, b)
+    c_tokens = [t for t in c.split() if len(t) > 1]
+    best = 0.0
+    for q in _variants(query):
+        a = SequenceMatcher(None, q, c).ratio()
+        b = SequenceMatcher(None, " ".join(sorted(q.split())), " ".join(sorted(c.split()))).ratio()
+        # За словами: кожне слово з бота — з найближчим словом у журналі («віка» ~ «вікторія»,
+        # «пятничук» = «пятничук»). Збіг прізвища важить найбільше.
+        q_tokens = [t for t in q.split() if len(t) > 1]
+        tok = 0.0
+        if q_tokens and c_tokens:
+            scores = []
+            for t in q_tokens:
+                r = max(SequenceMatcher(None, t, ct).ratio() for ct in c_tokens)
+                if any(ct.startswith(t[:3]) or t.startswith(ct[:3]) for ct in c_tokens) and len(t) >= 3:
+                    r = max(r, 0.75)
+                scores.append(r)
+            tok = sum(scores) / len(scores)
+            if max(scores) >= 0.9 and len(q_tokens) == 1:
+                tok = max(tok, 0.8)  # один нік = прізвище («piatnychuk»)
+        best = max(best, a, b, tok)
+    return best
 
 
 # ---------- Читання журналу ----------
@@ -295,7 +359,7 @@ def suggest_students(groups: dict, name: str, sheet: str | None = None, limit=4)
             continue
         for s in students:
             r = similar(name, s["name"])
-            if r >= 0.6:
+            if r >= 0.7:
                 scored.append((r, s))
     scored.sort(key=lambda x: -x[0])
     return [s for _, s in scored[:limit]]

@@ -449,14 +449,19 @@ async def record_payment(bot, payment: dict, st: dict, admin_chat_id: int) -> st
         rows = [[InlineKeyboardButton(f"📒 {sheets.group_label(s['sheet'])} · {s['name']}",
                                       callback_data=f"jw:{payment['id']}:{sheets.group_titles().index(s['sheet'])}:{s['row']}")]
                 for s in options[:6]]
+        rows.append([InlineKeyboardButton("🔎 Обрати учня вручну", callback_data=f"jp:{payment['id']}")])
         rows.append([InlineKeyboardButton("Не записувати в журнал", callback_data=f"jw:{payment['id']}:skip")])
-        why = "Знайдено кілька учнів" if candidates else "Учня з таким ім'ям у журналі не знайдено"
+        if candidates:
+            why = "Знайдено кілька учнів. Оберіть рядок:"
+        elif options:
+            why = "Точного збігу в журналі немає. Схожі учні — оберіть рядок або знайдіть вручну:"
+        else:
+            why = "Учня з таким ім'ям у журналі не знайдено. Оберіть його вручну:"
         await bot.send_message(
             admin_chat_id,
-            f"📒 Оплата #{payment['id']} ({h(payment['student'])}, {st['price']} грн): {why}. "
-            + ("Оберіть рядок:" if options else "Внесіть її в журнал вручну."),
+            f"📒 Оплата #{payment['id']} ({h(payment['student'])}, {st['price']} грн): {why}",
             parse_mode=ParseMode.HTML,
-            reply_markup=InlineKeyboardMarkup(rows) if options else None,
+            reply_markup=InlineKeyboardMarkup(rows),
         )
         if not options:
             return "\n📒 Учня з таким ім'ям у журналі не знайдено — внесіть оплату вручну."
@@ -479,6 +484,53 @@ async def _write_payment(sid, payment, st, student) -> str:
         raise
     return (f"\n📒 Записано в журнал: {h(sheets.group_label(student['sheet']))} · {h(student['name'])}, "
             f"{day:02d} число — {money(value)} грн")
+
+
+async def journal_pick(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """«🔎 Обрати учня вручну»: jp:<оплата> → групи; jp:<оплата>:<група> → учні групи (клік = запис у журнал)."""
+    q = update.callback_query
+    if not is_owner(q.from_user.id):
+        await q.answer("Лише для тренера", show_alert=True)
+        return
+    parts = q.data.split(":")
+    pid = int(parts[1])
+    payment = await db.get_payment(pid)
+    if not payment or payment["status"] != "confirmed":
+        await q.answer("Оплату не знайдено", show_alert=True)
+        return
+    head = f"📒 Оплата #{pid} ({h(payment['student'])}): "
+    titles = sheets.group_titles()
+    if len(parts) == 2:
+        rows = [[InlineKeyboardButton(sheets.group_label(t), callback_data=f"jp:{pid}:{i}")]
+                for i, t in enumerate(titles)]
+        rows.append([InlineKeyboardButton("Не записувати в журнал", callback_data=f"jw:{pid}:skip")])
+        await q.answer()
+        await q.edit_message_text(head + "оберіть групу:", parse_mode=ParseMode.HTML,
+                                  reply_markup=InlineKeyboardMarkup(rows))
+        return
+    try:
+        gi = int(parts[2])
+        title = titles[gi]
+        sid = await sheet_id()
+        data = await sheets.read_groups(sid)
+    except (ValueError, IndexError):
+        await q.answer("Групу не знайдено", show_alert=True)
+        return
+    except sheets.SheetError as e:
+        await q.answer()
+        await q.message.reply_text(f"⚠️ {e}")
+        return
+    students = sorted(data["groups"].get(title, []), key=lambda s: sheets.norm_name(s["name"]))
+    if not students:
+        await q.answer("У цій групі немає учнів", show_alert=True)
+        return
+    btns = [InlineKeyboardButton(s["name"][:30], callback_data=f"jw:{pid}:{gi}:{s['row']}") for s in students]
+    rows = [btns[i:i + 2] for i in range(0, len(btns), 2)]
+    rows.append([InlineKeyboardButton("← Групи", callback_data=f"jp:{pid}"),
+                 InlineKeyboardButton("Не записувати", callback_data=f"jw:{pid}:skip")])
+    await q.answer()
+    await q.edit_message_text(head + f"{h(sheets.group_label(title))} — оберіть учня:",
+                              parse_mode=ParseMode.HTML, reply_markup=InlineKeyboardMarkup(rows))
 
 
 async def journal_choice(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -755,5 +807,6 @@ def register(app):
     app.add_handler(CommandHandler("month", cmd_month))
     app.add_handler(CallbackQueryHandler(attend_callback, pattern=r"^att:"))
     app.add_handler(CallbackQueryHandler(journal_choice, pattern=r"^jw:\d+:"))
+    app.add_handler(CallbackQueryHandler(journal_pick, pattern=r"^jp:\d+(:\d+)?$"))
     app.add_handler(CallbackQueryHandler(link_decision, pattern=r"^jla:\d+:(ok|no)$"))
     app.add_handler(CallbackQueryHandler(unlink, pattern=r"^jlu:\d+$"))
