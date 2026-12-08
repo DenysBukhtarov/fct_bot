@@ -475,7 +475,7 @@ async def record_payment(bot, payment: dict, st: dict, admin_chat_id: int) -> st
             reply_markup=InlineKeyboardMarkup(rows),
         )
         if not options:
-            return "\n📒 Учня з таким ім'ям у журналі не знайдено — внесіть оплату вручну."
+            return "\n📒 Журнал: учня з таким ім'ям не знайдено — оберіть його вручну (повідомлення нижче)."
         return "\n📒 Журнал: оберіть рядок учня (повідомлення нижче)."
     except sheets.SheetError as e:
         return f"\n📒 Журнал: не записано — {h(str(e))}"
