@@ -40,6 +40,7 @@ from telegram.helpers import escape_markdown
 from telegram.warnings import PTBUserWarning
 
 import admin_tools
+import absence
 import checkin
 import comps
 import config
@@ -129,6 +130,7 @@ async def help_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
         "✅ /paid — надіслати квитанцію про оплату\n"
         "🎫 /my — мій абонемент і записи\n"
         "➕ /link — підключити учня з журналу\n"
+        "🙅 /absent — попередити, що сьогодні не прийде\n"
         "🎂 /birthday — вказати день народження (привітаємо в групі)\n"
         "📋 /menu — головне меню\n"
         "❌ /cancel — скасувати поточну дію\n\n"
@@ -427,6 +429,7 @@ USER_COMMANDS = [
     BotCommand("paid", "Я оплатив — надіслати квитанцію"),
     BotCommand("my", "Мій абонемент і записи"),
     BotCommand("link", "Підключити учня з журналу"),
+    BotCommand("absent", "Сьогодні не прийде на тренування"),
     BotCommand("birthday", "Вказати день народження"),
     BotCommand("help", "Допомога"),
     BotCommand("privacy", "Політика конфіденційності"),
@@ -474,6 +477,7 @@ def build_app(request=None) -> Application:
     comps.register(app)
     ranks.register(app)
     reports.register(app)
+    absence.register(app)
 
     # Група 0: загальні команди й меню
     app.add_handler(CommandHandler("start", start))

@@ -125,6 +125,18 @@ CREATE TABLE IF NOT EXISTS fct_kv (
     created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
+-- «Сьогодні не прийде» — пропуски, про які повідомили батьки (зберігаються 60 днів)
+CREATE TABLE IF NOT EXISTS fct_absences (
+    id         SERIAL PRIMARY KEY,
+    user_id    BIGINT NOT NULL,
+    sheet      TEXT NOT NULL,
+    name       TEXT NOT NULL,
+    day        DATE NOT NULL,
+    reason     TEXT,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    UNIQUE (sheet, name, day)
+);
+
 -- Скасовані тренування груп журналу
 CREATE TABLE IF NOT EXISTS fct_cancellations (
     id         SERIAL PRIMARY KEY,
@@ -298,6 +310,8 @@ async def export_user_data(user_id: int) -> dict:
                                  (user_id,)),
         "warnings": await _fetch(
             "SELECT chat_id, count, updated_at FROM fct_warnings WHERE user_id = %s", (user_id,)),
+        "absences": await _fetch(
+            "SELECT sheet, name, day, reason FROM fct_absences WHERE user_id = %s ORDER BY day", (user_id,)),
         "competitions": await _fetch(
             """SELECT c.title, c.day, r.name, r.paid FROM fct_comp_regs r JOIN fct_comps c ON c.id = r.comp_id
                WHERE r.user_id = %s ORDER BY r.id""", (user_id,)),
@@ -310,7 +324,7 @@ async def delete_user_data(user_id: int) -> dict:
     async with _pool.connection() as conn:
         async with conn.transaction():
             for table in ("fct_bookings", "fct_payments", "fct_subscriptions", "fct_birthdays",
-                          "fct_students", "fct_warnings", "fct_comp_regs", "fct_users"):
+                          "fct_students", "fct_warnings", "fct_comp_regs", "fct_absences", "fct_users"):
                 cur = await conn.execute(f"DELETE FROM {table} WHERE user_id = %s", (user_id,))
                 counts[table] = cur.rowcount
     return counts
@@ -343,7 +357,7 @@ async def cleanup(bookings_days: int, payments_days: int, inactive_days: int) ->
             )
             ids = [r[0] for r in await cur.fetchall()]
             for table in ("fct_bookings", "fct_birthdays", "fct_students", "fct_warnings", "fct_comp_regs",
-                          "fct_users"):
+                          "fct_absences", "fct_users"):
                 await conn.execute(f"DELETE FROM {table} WHERE user_id = ANY(%s)", (ids,))
             counts["inactive_users"] = len(ids)
             cur = await conn.execute(
@@ -356,6 +370,8 @@ async def cleanup(bookings_days: int, payments_days: int, inactive_days: int) ->
             cur = await conn.execute(
                 "DELETE FROM fct_cancellations WHERE day < current_date - 400")
             counts["cancellations"] = cur.rowcount
+            cur = await conn.execute("DELETE FROM fct_absences WHERE day < current_date - 60")
+            counts["absences"] = cur.rowcount
     return counts
 
 
@@ -921,3 +937,27 @@ async def attestations_due(until: date):
         """,
         (until,),
     )
+
+
+# ---------- «Сьогодні не прийде» ----------
+
+async def add_absence(user_id: int, sheet: str, name: str, day: date, reason: str) -> dict:
+    return await _fetch(
+        """INSERT INTO fct_absences (user_id, sheet, name, day, reason) VALUES (%s, %s, %s, %s, %s)
+           ON CONFLICT (sheet, name, day) DO UPDATE SET reason = EXCLUDED.reason, user_id = EXCLUDED.user_id,
+               created_at = now()
+           RETURNING *""", (user_id, sheet, name, day, reason), one=True)
+
+
+async def delete_absence(absence_id: int, user_id: int):
+    return await _fetch("DELETE FROM fct_absences WHERE id = %s AND user_id = %s RETURNING *",
+                        (absence_id, user_id), one=True)
+
+
+async def delete_absences_for(sheet: str, name: str, day: date) -> list[dict]:
+    return await _fetch("DELETE FROM fct_absences WHERE sheet = %s AND name = %s AND day = %s RETURNING *",
+                        (sheet, name, day))
+
+
+async def absences_on(day: date) -> list[dict]:
+    return await _fetch("SELECT * FROM fct_absences WHERE day = %s ORDER BY sheet, name", (day,))

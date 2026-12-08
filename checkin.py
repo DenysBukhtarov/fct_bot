@@ -198,6 +198,9 @@ async def _mark(message, sid: str, data: dict, links: list[dict], today):
                 lines.append(f"✅ {h(s['name'])} — уже відмічено сьогодні.")
                 continue
             await sheets.write_cells(sid, [(a1, 0)])
+            import absence
+
+            await absence.came(sid, s["sheet"], s["name"], today)
             lines.append(f"✅ {h(s['name'])} — відмічено! {h(sheets.group_label(s['sheet']))}, "
                          f"{today.strftime('%d.%m')}")
         except sheets.SheetError:

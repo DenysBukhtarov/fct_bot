@@ -67,7 +67,7 @@ def day_numbers(data: dict, day: int) -> tuple[list, dict]:
     return pays, visits
 
 
-def day_report(data: dict, d: date, names=True) -> str:
+def day_report(data: dict, d: date, names=True, extra: list[str] | None = None) -> str:
     from journal import money
 
     pays, visits = day_numbers(data, d.day)
@@ -98,10 +98,11 @@ def day_report(data: dict, d: date, names=True) -> str:
                 lines.append(f"<i>{h(sheets.group_label(title))}</i>: {len(who)}")
     else:
         lines.append("— відміток не було")
+    lines += extra or []
 
     text = "\n".join(lines)
     if names and len(text) > MAX_LEN:
-        return day_report(data, d, names=False) + "\n\n<i>Імен забагато для одного повідомлення — див. журнал.</i>"
+        return day_report(data, d, names=False, extra=extra) + "\n\n<i>Імен забагато для одного повідомлення — див. журнал.</i>"
     return text
 
 
@@ -133,7 +134,17 @@ async def _day_view(d: date):
         return (f"За {d:%m.%Y} даних немає. Журнал зараз за {month_label(cur.get('month'))}"
                 + (" — підготуйте новий місяць: /newmonth" if cur.get("month") and cur["month"] < (d.year, d.month) else "."),
                 day_keyboard(d, months))
-    return day_report(data, d), day_keyboard(d, months)
+    return day_report(data, d, extra=await _absence_lines(d)), day_keyboard(d, months)
+
+
+async def _absence_lines(d: date) -> list[str]:
+    try:
+        import absence
+
+        return await absence.day_lines(d)
+    except Exception as e:
+        logger.warning("Пропуски для звіту: %s", e)
+        return []
 
 
 async def cmd_day(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -252,13 +263,14 @@ async def remind(bot) -> int:
     if data.get("month") != (today.year, today.month):
         return 0
     pays, visits = day_numbers(data, today.day)
-    if not pays and not visits:
+    extra = await _absence_lines(today)
+    if not pays and not visits and not extra:
         return 0
     if not await db.once(f"dayreport:{today.isoformat()}"):
         return 0
     kb = InlineKeyboardMarkup([[InlineKeyboardButton(f"◀ {today - timedelta(days=1):%d.%m}",
                                                      callback_data=f"dr:{today - timedelta(days=1):%Y%m%d}")]])
-    await notify_admins(bot, "🌙 " + day_report(data, today), reply_markup=kb)
+    await notify_admins(bot, "🌙 " + day_report(data, today, extra=extra), reply_markup=kb)
     return 1
 
 

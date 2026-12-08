@@ -806,6 +806,8 @@ async def my_journal(user_id: int):
         except Exception as e:
             logger.warning("Звання для «Мій абонемент»: %s", e)
         buttons.append([InlineKeyboardButton(f"Відключити {link['name'][:20]}", callback_data=f"jlu:{link['id']}")])
+    if any(l["status"] == "approved" for l in links):
+        buttons.append([InlineKeyboardButton("🙅 Сьогодні не прийде", callback_data="ab:start")])
     buttons.append(add_btn)
     return "\n".join(lines), InlineKeyboardMarkup(buttons)
 
