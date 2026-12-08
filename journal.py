@@ -54,6 +54,7 @@ logger = logging.getLogger(__name__)
 PRIVATE = filters.ChatType.PRIVATE
 NOT_MENU = ~filters.Text(MENU_TEXTS + [CANCEL_TEXT]) & ~filters.COMMAND
 LINK_GROUP, LINK_NAME = range(200, 202)
+LINK_SUGGEST = 0.75  # поріг схожості для «Можливо, це…»
 GROUP_LINK = 6  # окрема група обробників для діалогу підключення учня
 
 MONTHS = ["", "січень", "лютий", "березень", "квітень", "травень", "червень", "липень", "серпень",
@@ -632,30 +633,62 @@ async def link_name(update: Update, context: ContextTypes.DEFAULT_TYPE):
         return ConversationHandler.END
     found = sheets.find_students(data, name, sheet)
     if not found:
+        # Може, обрали не ту групу — шукаємо точний збіг в інших
+        other = [(t, s) for t in data["groups"] for s in sheets.find_students(data, name, t) if t != sheet]
+        if len(other) == 1:
+            sheet, found = other[0][0], [other[0][1]]
+    if not found:
+        cands = [s for s in sheets.suggest_students(data, name, sheet, limit=3)
+                 if sheets.similar(name, s["name"]) >= LINK_SUGGEST]
+        if cands:
+            context.user_data["link_cands"] = [s["name"] for s in cands]
+            rows = [[InlineKeyboardButton(f"✅ {s['name']}", callback_data=f"jlp:{i}")]
+                    for i, s in enumerate(cands)]
+            await update.message.reply_text(
+                "Точного збігу немає. Можливо, це:", reply_markup=InlineKeyboardMarkup(rows))
+            await update.message.reply_text("Якщо нікого з них — напишіть прізвище та ім'я ще раз.",
+                                            reply_markup=CANCEL_KB)
+            return LINK_NAME
         # Інших імен не показуємо — це персональні дані інших учнів
         await update.message.reply_text(
             "Не знайшли такого учня в цій групі. Перевірте написання (прізвище та ім'я) "
             "або напишіть тренеру @Denis_Bukhtarov.", reply_markup=CANCEL_KB)
         return LINK_NAME
-    student = found[0]
-    link = await db.add_student_link(update.effective_user.id, sheet, student["name"])
+    return await _link_request(context, update.effective_user, update.message, sheet, found[0]["name"])
+
+
+async def link_pick(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    q = update.callback_query
+    await q.answer()
+    cands = context.user_data.get("link_cands") or []
+    sheet = context.user_data.get("link_sheet")
+    i = int(q.data.split(":")[1])
+    if not sheet or i >= len(cands):
+        await q.edit_message_reply_markup(None)
+        await q.message.reply_text("Напишіть, будь ласка, прізвище та ім'я учня.", reply_markup=CANCEL_KB)
+        return LINK_NAME
+    await q.edit_message_text(f"Учень: {h(cands[i])}", parse_mode=ParseMode.HTML)
+    return await _link_request(context, q.from_user, q.message, sheet, cands[i])
+
+
+async def _link_request(context, u, message, sheet: str, student_name: str):
+    link = await db.add_student_link(u.id, sheet, student_name)
     context.user_data.clear()
     if link["status"] == "approved":
-        await update.message.reply_text("✅ Цього учня вже підключено. Дивіться: 🎫 Мій абонемент", reply_markup=MAIN_MENU)
+        await message.reply_text("✅ Цього учня вже підключено. Дивіться: 🎫 Мій абонемент", reply_markup=MAIN_MENU)
         return ConversationHandler.END
-    u = update.effective_user
     kb = InlineKeyboardMarkup([[
         InlineKeyboardButton("✅ Підтвердити", callback_data=f"jla:{link['id']}:ok"),
         InlineKeyboardButton("❌ Відхилити", callback_data=f"jla:{link['id']}:no"),
     ]])
     await notify_admins(
         context.bot,
-        f"👨‍👩‍👧 <b>Запит на підключення учня</b>\n\n{h(sheets.group_label(sheet))} · <b>{h(student['name'])}</b>\n"
+        f"👨‍👩‍👧 <b>Запит на підключення учня</b>\n\n{h(sheets.group_label(sheet))} · <b>{h(student_name)}</b>\n"
         f"Хто: {user_link(u.id, u.full_name, u.username)}\n\n"
         "Після підтвердження ця людина бачитиме оплати й відвідування учня та отримуватиме нагадування.",
         reply_markup=kb,
     )
-    await update.message.reply_text(
+    await message.reply_text(
         "📨 Запит надіслано тренеру. Після підтвердження дані учня з'являться в «🎫 Мій абонемент».",
         reply_markup=MAIN_MENU)
     return ConversationHandler.END
@@ -709,7 +742,8 @@ def link_conversation():
         entry_points=[CallbackQueryHandler(link_start, pattern=r"^(jl:start|consent:link)$")],
         states={
             LINK_GROUP: [CallbackQueryHandler(link_group, pattern=r"^jlg:\d+$")],
-            LINK_NAME: [MessageHandler(PRIVATE & NOT_MENU & filters.TEXT, link_name)],
+            LINK_NAME: [MessageHandler(PRIVATE & NOT_MENU & filters.TEXT, link_name),
+                        CallbackQueryHandler(link_pick, pattern=r"^jlp:\d+$")],
         },
         fallbacks=[
             CommandHandler("cancel", link_cancel),

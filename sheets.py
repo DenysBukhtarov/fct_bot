@@ -169,12 +169,25 @@ def norm_name(name: str) -> str:
     return " ".join(s.split())
 
 
+_LOOSE = str.maketrans({"є": "е", "ї": "і", "и": "і", "ґ": "г", "ё": "е", "ы": "і", "'": None})
+
+
+def loose_name(name: str) -> str:
+    """Для порівняння: без апострофів, є=е, ї=і=и, ґ=г (типові розбіжності при наборі)."""
+    return " ".join(norm_name(name).translate(_LOOSE).split())
+
+
 def name_matches(query: str, candidate: str) -> bool:
-    """«Посацький Віталік» = «Віталік Посацький»; регістр і зайві пробіли не мають значення."""
-    q, c = norm_name(query), norm_name(candidate)
+    """«Посацький Віталік» = «Віталік Посацький»; регістр, зайві пробіли, апострофи,
+    е/є, і/и/ї, г/ґ не мають значення; по батькові в запиті ігнорується."""
+    q, c = loose_name(query), loose_name(candidate)
     if not q or not c:
         return False
-    return q == c or sorted(q.split()) == sorted(c.split())
+    qt, ct = q.split(), c.split()
+    if q == c or sorted(qt) == sorted(ct):
+        return True
+    # «Іваненко Олег Петрович» → «Іваненко Олег»
+    return len(ct) >= 2 and len(qt) == len(ct) + 1 and set(ct) <= set(qt)
 
 
 # Латиниця → кирилиця (зворотна транслітерація, щоб нік «vika.piatnychuk» знаходив «Пятничук Вікторія»)
