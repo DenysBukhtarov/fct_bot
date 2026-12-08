@@ -739,7 +739,8 @@ async def unlink(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 def link_conversation():
     return ConversationHandler(
-        entry_points=[CallbackQueryHandler(link_start, pattern=r"^(jl:start|consent:link)$")],
+        entry_points=[CallbackQueryHandler(link_start, pattern=r"^(jl:start|consent:link)$"),
+                      CommandHandler("link", link_start, filters=PRIVATE)],
         states={
             LINK_GROUP: [CallbackQueryHandler(link_group, pattern=r"^jlg:\d+$")],
             LINK_NAME: [MessageHandler(PRIVATE & NOT_MENU & filters.TEXT, link_name),

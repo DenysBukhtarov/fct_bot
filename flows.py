@@ -765,9 +765,16 @@ async def my_subscription(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
     try:
         jtext, jkb = await journal.my_journal(uid)
-    except Exception as e:
-        logger.warning("Журнал для «Мій абонемент»: %s", e)
+    except Exception:
+        logger.exception("Журнал для «Мій абонемент»")
         jtext, jkb = None, None
+        if journal.journal_ready():
+            jtext = "📒 Дані журналу зараз не завантажились. Підключити учня можна тут:"
+            jkb = InlineKeyboardMarkup([[InlineKeyboardButton("➕ Підключити учня з журналу",
+                                                              callback_data="jl:start")]])
+    else:
+        if not jtext:
+            logger.warning("«Мій абонемент»: журнал не налаштовано (ready=%s)", journal.journal_ready())
     if jtext:
         await update.message.reply_text(jtext, parse_mode=ParseMode.HTML, reply_markup=jkb)
 

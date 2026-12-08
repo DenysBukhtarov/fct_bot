@@ -128,6 +128,7 @@ async def help_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
         "🆓 /trial — пробне заняття\n"
         "✅ /paid — надіслати квитанцію про оплату\n"
         "🎫 /my — мій абонемент і записи\n"
+        "➕ /link — підключити учня з журналу\n"
         "🎂 /birthday — вказати день народження (привітаємо в групі)\n"
         "📋 /menu — головне меню\n"
         "❌ /cancel — скасувати поточну дію\n\n"
@@ -425,6 +426,7 @@ USER_COMMANDS = [
     BotCommand("trial", "Пробне заняття"),
     BotCommand("paid", "Я оплатив — надіслати квитанцію"),
     BotCommand("my", "Мій абонемент і записи"),
+    BotCommand("link", "Підключити учня з журналу"),
     BotCommand("birthday", "Вказати день народження"),
     BotCommand("help", "Допомога"),
     BotCommand("privacy", "Політика конфіденційності"),
