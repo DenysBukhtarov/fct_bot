@@ -48,6 +48,7 @@ import db
 import flows
 import journal
 import newmonth
+import parents
 import privacy
 import ranks
 import reports
@@ -131,7 +132,7 @@ async def help_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
         "🎫 /my — мій абонемент і записи\n"
         "➕ /link — підключити учня з журналу\n"
         "🙅 /absent — попередити, що сьогодні не прийде\n"
-        "🎂 /birthday — вказати день народження (привітаємо в групі)\n"
+        "🎂 /birthday — вказати день народження (привітаємо в цей день)\n"
         "📋 /menu — головне меню\n"
         "❌ /cancel — скасувати поточну дію\n\n"
         "🔒 Ваші дані:\n"
@@ -478,6 +479,7 @@ def build_app(request=None) -> Application:
     ranks.register(app)
     reports.register(app)
     absence.register(app)
+    parents.register(app)
 
     # Група 0: загальні команди й меню
     app.add_handler(CommandHandler("start", start))

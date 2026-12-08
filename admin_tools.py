@@ -24,6 +24,7 @@ from telegram.ext import (
 
 import config
 import db
+import sheets
 from common import (
     ADMIN_IDS,
     CANCEL_KB,
@@ -541,6 +542,8 @@ async def tick(app) -> dict:
             birthdays = await db.birthdays_on(today.day, today.month, include_feb29)
             if birthdays:
                 groups = await db.group_ids()
+                links = await db.approved_student_links()
+                coach = []
                 for b in birthdays:
                     if not await db.once(f"bday:{today.isoformat()}:{b['id']}"):
                         continue
@@ -550,8 +553,18 @@ async def tick(app) -> dict:
                             await bot.send_message(chat_id, text, parse_mode=ParseMode.HTML)
                         except Exception as e:
                             logger.warning("Привітання в групу %s не надіслано: %s", chat_id, e)
-                    await send_user(bot, b["user_id"], text)
+                    # В особисті: хто додав день народження + усі підключені до цього учня батьки
+                    private = getattr(config, "BIRTHDAY_PRIVATE_TEXT", config.BIRTHDAY_TEXT).format(
+                        name=h(b["name"]), bot_name=h(config.BOT_NAME))
+                    to = {b["user_id"]}
+                    to |= {l["user_id"] for l in links if sheets.name_matches(b["name"], l["name"])}
+                    for uid in to:
+                        await send_user(bot, uid, private)
+                    coach.append(h(b["name"]))
                     done["birthdays"] += 1
+                if coach:
+                    await notify_admins(bot, "🎂 <b>Сьогодні день народження:</b> " + ", ".join(coach)
+                                        + "\n\nПривітання вже надіслано в особисті. Не забудьте привітати на тренуванні 🥊")
 
         # 6) Журнал: абонемент за місяць не оплачено — нагадування підключеним батькам
         try:
@@ -562,7 +575,7 @@ async def tick(app) -> dict:
             logger.error("Нагадування з журналу: %s", e)
 
         # 6b) Новий місяць журналу, змагання завтра, атестації (щопонеділка)
-        for key, mod_name in (("newmonth_remind", "newmonth"), ("comp_eve", "comps"), ("attest", "ranks"), ("day_report", "reports")):
+        for key, mod_name in (("newmonth_remind", "newmonth"), ("comp_eve", "comps"), ("attest", "ranks"), ("day_report", "reports"), ("parents", "parents")):
             try:
                 mod = __import__(mod_name)
                 done[key] = await mod.remind(bot)
