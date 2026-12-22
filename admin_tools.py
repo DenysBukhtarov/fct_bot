@@ -125,6 +125,11 @@ async def admin_help(update: Update, context: ContextTypes.DEFAULT_TYPE):
         "/comp — змагання: оголошення, запис, внески, список",
         "/rank — атестації: пояси, праджіади, розряди",
         "",
+        "<b>Учні (міні-CRM):</b>",
+        "/card Прізвище Ім'я — картка учня: оплати, відвідування, батьки, телефон",
+        "/funnel — воронка пробних (прийшли → купили)",
+        "/gone — хто давно не був на тренуванні",
+        "",
         "<b>У групі:</b> /poll — опитування «Хто буде на тренуванні», "
         "/warn /unwarn /warns — попередження, /stats — кількість учасників.",
         "",
@@ -575,7 +580,7 @@ async def tick(app) -> dict:
             logger.error("Нагадування з журналу: %s", e)
 
         # 6b) Новий місяць журналу, змагання завтра, атестації (щопонеділка)
-        for key, mod_name in (("newmonth_remind", "newmonth"), ("comp_eve", "comps"), ("attest", "ranks"), ("day_report", "reports"), ("parents", "parents")):
+        for key, mod_name in (("newmonth_remind", "newmonth"), ("comp_eve", "comps"), ("attest", "ranks"), ("day_report", "reports"), ("parents", "parents"), ("crm", "crm")):
             try:
                 mod = __import__(mod_name)
                 done[key] = await mod.remind(bot)

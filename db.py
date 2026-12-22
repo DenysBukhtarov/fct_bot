@@ -53,6 +53,9 @@ CREATE TABLE IF NOT EXISTS fct_bookings (
     reminded_at TIMESTAMPTZ
 );
 CREATE INDEX IF NOT EXISTS fct_bookings_day ON fct_bookings (day, status);
+-- Воронка пробних: came / noshow / joined / lost
+ALTER TABLE fct_bookings ADD COLUMN IF NOT EXISTS outcome TEXT;
+ALTER TABLE fct_bookings ADD COLUMN IF NOT EXISTS outcome_at TIMESTAMPTZ;
 
 CREATE TABLE IF NOT EXISTS fct_payments (
     id         SERIAL PRIMARY KEY,
@@ -961,3 +964,56 @@ async def delete_absences_for(sheet: str, name: str, day: date) -> list[dict]:
 
 async def absences_on(day: date) -> list[dict]:
     return await _fetch("SELECT * FROM fct_absences WHERE day = %s ORDER BY sheet, name", (day,))
+
+
+# ---------- Воронка пробних і картка учня ----------
+
+async def trials_to_ask(today: date, days_back: int = 14):
+    return await _fetch(
+        """SELECT * FROM fct_bookings WHERE is_trial AND status = 'confirmed' AND outcome IS NULL
+           AND day < %s AND day >= %s::date - %s ORDER BY day, id""", (today, today, days_back))
+
+
+async def set_trial_outcome(bid: int, outcome: str, only_from: tuple):
+    """only_from може містити None (ще без результату)."""
+    allowed = [x for x in only_from if x is not None]
+    return await _fetch(
+        """UPDATE fct_bookings SET outcome = %s, outcome_at = now()
+           WHERE id = %s AND is_trial AND (outcome = ANY(%s) OR (%s AND outcome IS NULL)) RETURNING *""",
+        (outcome, bid, allowed, None in only_from), one=True)
+
+
+async def trials_came_before(days: int):
+    return await _fetch(
+        """SELECT * FROM fct_bookings WHERE is_trial AND outcome = 'came'
+           AND outcome_at < now() - make_interval(days => %s) ORDER BY day""", (days,))
+
+
+async def trials_since(day: date):
+    return await _fetch("SELECT * FROM fct_bookings WHERE is_trial AND day >= %s ORDER BY day DESC, id DESC", (day,))
+
+
+async def all_trials_recent(days: int = 400):
+    return await _fetch(
+        "SELECT * FROM fct_bookings WHERE is_trial AND created_at > now() - make_interval(days => %s) ORDER BY id DESC",
+        (days,))
+
+
+async def all_student_links():
+    return await _fetch("SELECT * FROM fct_students ORDER BY id")
+
+
+async def all_birthdays():
+    return await _fetch("SELECT * FROM fct_birthdays ORDER BY id")
+
+
+async def absences_for(sheet: str, name: str, since: date):
+    return await _fetch("SELECT * FROM fct_absences WHERE sheet = %s AND name = %s AND day >= %s ORDER BY day DESC",
+                        (sheet, name, since))
+
+
+async def users_by_ids(ids: list[int]) -> dict:
+    if not ids:
+        return {}
+    rows = await _fetch("SELECT * FROM fct_users WHERE user_id = ANY(%s)", (list(ids),))
+    return {r["user_id"]: r for r in rows}

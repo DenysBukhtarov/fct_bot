@@ -42,6 +42,7 @@ from telegram.warnings import PTBUserWarning
 import admin_tools
 import absence
 import checkin
+import crm
 import comps
 import config
 import db
@@ -480,6 +481,7 @@ def build_app(request=None) -> Application:
     reports.register(app)
     absence.register(app)
     parents.register(app)
+    crm.register(app)
 
     # Група 0: загальні команди й меню
     app.add_handler(CommandHandler("start", start))
