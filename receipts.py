@@ -16,7 +16,7 @@ import logging
 from datetime import date
 
 from telegram import InputFile, Update
-from telegram.ext import CommandHandler, ContextTypes, filters
+from telegram.ext import CommandHandler, ContextTypes, MessageHandler, filters
 
 import config
 import db
@@ -168,8 +168,26 @@ async def cmd_receipt(update: Update, context: ContextTypes.DEFAULT_TYPE):
         return
     query = " ".join(context.args or []).strip()
     if not query:
-        await update.message.reply_text("Напишіть так: /receipt Прізвище Ім'я")
+        context.user_data["await_receipt"] = True
+        context.user_data["in_flow"] = True
+        await update.message.reply_text("🧾 Чия квитанція? Напишіть прізвище та ім'я учня:")
         return
+    await _send_receipt(update, query)
+
+
+async def receipt_name_input(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if not context.user_data.pop("await_receipt", None):
+        return
+    context.user_data.pop("in_flow", None)
+    from common import MENU_TEXTS
+
+    text = (update.message.text or "").strip()
+    if text and text not in MENU_TEXTS and is_owner(update.effective_user.id):
+        await _send_receipt(update, text)
+
+
+async def _send_receipt(update: Update, query: str):
+    from journal import journal_ready, money, sheet_id
     if not journal_ready() or not (sid := await sheet_id()):
         await update.message.reply_text("Журнал не підключено (/sheet).")
         return
@@ -195,3 +213,5 @@ async def cmd_receipt(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 def register(app):
     app.add_handler(CommandHandler("receipt", cmd_receipt, filters=filters.ChatType.PRIVATE))
+    app.add_handler(MessageHandler(filters.ChatType.PRIVATE & filters.TEXT & ~filters.COMMAND, receipt_name_input),
+                    group=21)
