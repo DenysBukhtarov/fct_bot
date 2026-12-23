@@ -471,6 +471,12 @@ async def mark_booking_reminded(bid: int) -> bool:
     return row is not None
 
 
+async def once_done(key: str) -> bool:
+    """Чи вже виконували дію з таким ключем (не записує ключ)."""
+    row = await _fetch("SELECT 1 AS x FROM fct_kv WHERE key = %s", (key,), one=True)
+    return row is not None
+
+
 async def last_booking_name(user_id: int):
     row = await _fetch(
         "SELECT name FROM fct_bookings WHERE user_id = %s ORDER BY id DESC LIMIT 1",

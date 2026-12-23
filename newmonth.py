@@ -164,6 +164,9 @@ async def newmonth_cb(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await q.message.reply_text(f"⚠️ {e}\nМожна безпечно повторити /newmonth — зроблене не продублюється.")
         return
     await q.message.reply_text(report, parse_mode=ParseMode.HTML, disable_web_page_preview=True)
+    import archive
+
+    await archive.after_newmonth(context.bot, sid, month, next_month(month))
 
 
 async def run_newmonth(sid: str, meta: dict, month: tuple[int, int]) -> str:
@@ -263,6 +266,9 @@ async def auto(bot) -> bool:
         return False
     await db.once(f"nm-remind:{now.year}-{now.month:02d}")  # нагадування вже не потрібне
     await notify_admins(bot, "🤖 <b>Новий місяць — журнал підготовлено автоматично.</b>\n\n" + report)
+    import archive
+
+    await archive.after_newmonth(bot, sid, month, next_month(month))
     return True
 
 
