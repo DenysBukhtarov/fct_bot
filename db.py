@@ -53,6 +53,17 @@ CREATE TABLE IF NOT EXISTS fct_bookings (
     reminded_at TIMESTAMPTZ
 );
 CREATE INDEX IF NOT EXISTS fct_bookings_day ON fct_bookings (day, status);
+-- Дані учня, які вносить тренер (картка /card): телефон, адреса, нотатка
+CREATE TABLE IF NOT EXISTS fct_student_info (
+    id         SERIAL PRIMARY KEY,
+    sheet      TEXT NOT NULL,
+    name       TEXT NOT NULL,
+    phone      TEXT,
+    address    TEXT,
+    note       TEXT,
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    UNIQUE (sheet, name)
+);
 -- Воронка пробних: came / noshow / joined / lost
 ALTER TABLE fct_bookings ADD COLUMN IF NOT EXISTS outcome TEXT;
 ALTER TABLE fct_bookings ADD COLUMN IF NOT EXISTS outcome_at TIMESTAMPTZ;
@@ -1017,3 +1028,19 @@ async def users_by_ids(ids: list[int]) -> dict:
         return {}
     rows = await _fetch("SELECT * FROM fct_users WHERE user_id = ANY(%s)", (list(ids),))
     return {r["user_id"]: r for r in rows}
+
+
+INFO_FIELDS = ("phone", "address", "note")
+
+
+async def get_student_info(sheet: str, name: str):
+    return await _fetch("SELECT * FROM fct_student_info WHERE sheet = %s AND name = %s", (sheet, name), one=True)
+
+
+async def set_student_info(sheet: str, name: str, field: str, value):
+    if field not in INFO_FIELDS:
+        raise ValueError(field)
+    return await _fetch(
+        f"""INSERT INTO fct_student_info (sheet, name, {field}) VALUES (%s, %s, %s)
+            ON CONFLICT (sheet, name) DO UPDATE SET {field} = EXCLUDED.{field}, updated_at = now()
+            RETURNING *""", (sheet, name, value), one=True)

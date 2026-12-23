@@ -347,10 +347,17 @@ async def card_text(sid, data, s) -> str:
     else:
         lines.append("👨‍👩‍👧 Батьки ще не підключені до бота (/link)")
 
+    info = await db.get_student_info(sheet, name) or {}
     trials = [b for b in await db.all_trials_recent() if sheets.name_matches(b["name"], name)]
-    if trials:
+    if info.get("phone"):
+        lines.append(f"📱 {h(info['phone'])}")
+    elif trials:
         b = trials[0]
         lines.append(f"📱 {h(b['phone'])} — із запису на пробне {_d(b['day'])}.{b['day'].year}")
+    if info.get("address"):
+        lines.append(f"🏠 {h(info['address'])}")
+    if info.get("note"):
+        lines.append(f"📝 {h(info['note'])}")
     bdays = [b for b in await db.all_birthdays() if sheets.name_matches(b["name"], name)]
     if bdays:
         lines.append(f"🎂 День народження: {bdays[0]['day']:02d}.{bdays[0]['month']:02d}")
@@ -392,7 +399,17 @@ async def cmd_card(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 
 async def card_name_input(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    """Ім'я після /card без аргументів."""
+    """Ім'я після /card без аргументів або нове значення поля картки."""
+    if context.user_data.get("await_edit"):
+        from common import MENU_TEXTS
+
+        text = (update.message.text or "").strip()
+        if text in MENU_TEXTS or not is_owner(update.effective_user.id):
+            context.user_data.pop("await_edit", None)
+            context.user_data.pop("in_flow", None)
+            return
+        await _save_edit(update, context, text)
+        return
     if not context.user_data.get("await_card"):
         return
     context.user_data.pop("await_card", None)
@@ -418,7 +435,7 @@ async def _show_card(update: Update, query: str):
     if len(found) == 1:
         msg = await update.message.reply_text("⏳ Збираю картку…")
         await msg.edit_text(await card_text(sid, data, found[0]), parse_mode=ParseMode.HTML,
-                            disable_web_page_preview=True)
+                            disable_web_page_preview=True, reply_markup=card_kb(found[0]))
         return
     cands = found or [s for s in sheets.suggest_students(data, query, limit=6)]
     if not cands:
@@ -429,6 +446,144 @@ async def _show_card(update: Update, query: str):
                                   callback_data=f"crm:k:{titles.index(s['sheet'])}:{s['row']}")] for s in cands]
     await update.message.reply_text("Кого показати?" if found else "Точного збігу немає. Можливо:",
                                     reply_markup=InlineKeyboardMarkup(rows))
+
+
+EDIT_LABEL = {"phone": "📱 Телефон", "address": "🏠 Адреса", "note": "📝 Нотатка"}
+EDIT_PROMPT = {
+    "phone": "Надішліть номер телефону (наприклад, +380 67 123 45 67 — можна кілька: мама, тато).",
+    "address": "Надішліть адресу проживання (місто, вулиця, будинок).",
+    "note": "Надішліть нотатку про учня (здоров'я не записуйте — лише організаційне: хто забирає, розмір форми тощо).",
+}
+
+
+def card_kb(s) -> InlineKeyboardMarkup:
+    gi, row = sheets.group_titles().index(s["sheet"]), s["row"]
+    return InlineKeyboardMarkup([
+        [InlineKeyboardButton("✏️ Телефон", callback_data=f"crm:e:phone:{gi}:{row}"),
+         InlineKeyboardButton("✏️ Адреса", callback_data=f"crm:e:address:{gi}:{row}")],
+        [InlineKeyboardButton("✏️ Нотатка", callback_data=f"crm:e:note:{gi}:{row}"),
+         InlineKeyboardButton("🥋 Додати звання", callback_data=f"rk:a:{gi}:{row}")],
+    ])
+
+
+async def _student_at(gi: int, row: int):
+    sid, data = await _journal()
+    titles = sheets.group_titles()
+    if not data or gi >= len(titles):
+        return sid, data, None
+    return sid, data, next((x for x in data["groups"].get(titles[gi], []) if x["row"] == row), None)
+
+
+async def _save_edit(update: Update, context, text: str):
+    field, gi, row = context.user_data.pop("await_edit")
+    context.user_data.pop("in_flow", None)
+    sid, data, s = await _student_at(gi, row)
+    if not s:
+        await update.message.reply_text("Учня не знайдено — журнал змінився. Спробуйте /card ще раз.")
+        return
+    value = None if text.strip() in ("-", "—") else text.strip()[:300]
+    await db.set_student_info(s["sheet"], s["name"], field, value)
+    await _sync_quietly()
+    await update.message.reply_text(("🗑 Видалено" if value is None else "✅ Збережено") + f": {EDIT_LABEL[field]}")
+    await update.message.reply_text(await card_text(sid, data, s), parse_mode=ParseMode.HTML,
+                                    disable_web_page_preview=True, reply_markup=card_kb(s))
+
+
+# ---------- Аркуш «Картки учнів» у журналі ----------
+
+CARDS_SHEET = getattr(config, "CARDS_SHEET_TITLE", "Картки учнів")
+CARDS_HEADER = ["Група", "Учень", "Тип", "Телефон", "Адреса", "Нотатка", "Звання", "День народження",
+                "Батьки в боті", "Останнє тренування (цей місяць)", "Оновлено"]
+
+
+def _plain_html(text: str) -> str:
+    import re
+
+    return re.sub(r"<[^>]+>", "", text).replace("&amp;", "&").replace("&lt;", "<").replace("&gt;", ">")
+
+
+async def sync_cards_sheet(sid=None, data=None) -> int:
+    """Переписує аркуш «Картки учнів» у журналі: усі учні поточного місяця з даними картки."""
+    if sid is None or data is None:
+        sid, data = await _journal()
+    if not data:
+        return 0
+    meta = await sheets.spreadsheet_meta(sid)
+    if not any(x["title"] == CARDS_SHEET for x in meta["sheets"]):
+        await sheets.batch_update(sid, [{"addSheet": {"properties": {"title": CARDS_SHEET}}}])
+    links = await db.all_student_links()
+    users = await db.users_by_ids(list({l["user_id"] for l in links}))
+    bdays = await db.all_birthdays()
+    trials = await db.all_trials_recent()
+    month = data.get("month")
+    rows = [CARDS_HEADER]
+    now = now_kyiv()
+    for title in sheets.group_titles():
+        for s in data["groups"].get(title, []):
+            info = await db.get_student_info(title, s["name"]) or {}
+            phone = info.get("phone") or next(
+                (b["phone"] for b in trials if sheets.name_matches(b["name"], s["name"])), "")
+            try:
+                import ranks
+
+                rk = "; ".join(_plain_html(x).lstrip("• ").strip() for x in await ranks.student_ranks_text(s["name"]))
+            except Exception:
+                rk = ""
+            bd = next((f"{b['day']:02d}.{b['month']:02d}" for b in bdays if sheets.name_matches(b["name"], s["name"])), "")
+            parents = []
+            for l in links:
+                if l["sheet"] == title and l["status"] == "approved" and sheets.name_matches(l["name"], s["name"]):
+                    u = users.get(l["user_id"]) or {}
+                    parents.append("@" + u["username"] if u.get("username")
+                                   else " ".join(x for x in (u.get("first_name"), u.get("last_name")) if x) or str(l["user_id"]))
+            last = ""
+            if s["days"] and month:
+                last = f"{max(s['days']):02d}.{month[1]:02d}.{month[0]}"
+            rows.append([sheets.group_label(title), s["name"], s["kind"] or "", phone or "", info.get("address") or "",
+                         info.get("note") or "", rk, bd, ", ".join(parents), last,
+                         f"{now:%d.%m.%Y %H:%M}"])
+    q = sheets.quoted(CARDS_SHEET)
+    await sheets.clear_ranges(sid, [f"{q}!A1:{sheets.col_letter(len(CARDS_HEADER))}1000"])
+    updates = []
+    for r, row in enumerate(rows, start=1):
+        for c, v in enumerate(row, start=1):
+            if v != "":
+                updates.append((f"{q}!{sheets.col_letter(c)}{r}", v))
+    for i in range(0, len(updates), 2000):
+        await sheets.write_cells(sid, updates[i:i + 2000])
+    return len(rows) - 1
+
+
+async def _sync_quietly():
+    try:
+        await sync_cards_sheet()
+    except Exception as e:
+        logger.warning("Аркуш «%s» не оновлено: %s", CARDS_SHEET, e)
+
+
+async def cards_tick(bot, now) -> int:
+    if not await db.once(f"cards:{now.date()}"):
+        return 0
+    await _sync_quietly()
+    return 0
+
+
+async def cmd_cards(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if not is_owner(update.effective_user.id):
+        return
+    try:
+        sid, data = await _journal()
+        if not data:
+            await update.message.reply_text("Журнал не підключено (/sheet).")
+            return
+        n = await sync_cards_sheet(sid, data)
+    except sheets.SheetError as e:
+        await update.message.reply_text(f"Журнал недоступний: {e}")
+        return
+    await update.message.reply_text(
+        f"📋 Аркуш «{CARDS_SHEET}» у журналі оновлено: {n} учнів.\n{sheets.sheet_url(sid)}\n\n"
+        "Він оновлюється сам щодня і після кожної зміни в картці. Редагуйте дані через /card — "
+        "зміни, внесені прямо в аркуш, бот перепише.", disable_web_page_preview=True)
 
 
 # ---------- Кнопки ----------
@@ -465,7 +620,20 @@ async def callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
             return
         await q.edit_message_text("⏳ Збираю картку…")
         await q.edit_message_text(await card_text(sid, data, s), parse_mode=ParseMode.HTML,
-                                  disable_web_page_preview=True)
+                                  disable_web_page_preview=True, reply_markup=card_kb(s))
+        return
+    if act == "e":
+        await q.answer()
+        field, gi, row = parts[2], int(parts[3]), int(parts[4])
+        _, _, s = await _student_at(gi, row)
+        if not s or field not in EDIT_LABEL:
+            await q.message.reply_text("Учня не знайдено — журнал змінився. Спробуйте /card ще раз.")
+            return
+        context.user_data.pop("await_card", None)
+        context.user_data["await_edit"] = (field, gi, row)
+        context.user_data["in_flow"] = True
+        await q.message.reply_text(f"{EDIT_LABEL[field]} — <b>{h(s['name'])}</b>\n\n{EDIT_PROMPT[field]}\n"
+                                   "Щоб видалити — надішліть «-».", parse_mode=ParseMode.HTML)
         return
     bid = int(parts[2])
     flow = {"c": ("came", (None, "noshow")), "n": ("noshow", (None, "came")),
@@ -493,7 +661,7 @@ async def remind(bot) -> int:
     if not (config.MORNING_HOUR <= now.hour < 21) or not db.enabled():
         return 0
     sent = 0
-    for fn in (funnel_tick, gone_tick):
+    for fn in (funnel_tick, gone_tick, cards_tick):
         try:
             sent += await fn(bot, now)
         except sheets.SheetError as e:
@@ -507,4 +675,5 @@ def register(app):
     app.add_handler(MessageHandler(private & filters.TEXT & ~filters.COMMAND, card_name_input), group=20)
     app.add_handler(CommandHandler("funnel", cmd_funnel, filters=private))
     app.add_handler(CommandHandler("gone", cmd_gone, filters=private))
-    app.add_handler(CallbackQueryHandler(callback, pattern=r"^crm:(pr|gp:\d+:\d+|k:\d+:\d+|[cnjl]:\d+)$"))
+    app.add_handler(CommandHandler("cards", cmd_cards, filters=private))
+    app.add_handler(CallbackQueryHandler(callback, pattern=r"^crm:(pr|gp:\d+:\d+|k:\d+:\d+|e:(phone|address|note):\d+:\d+|[cnjl]:\d+)$"))
