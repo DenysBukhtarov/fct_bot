@@ -42,6 +42,7 @@ from telegram.warnings import PTBUserWarning
 import admin_tools
 import absence
 import checkin
+import group
 import crm
 import comps
 import config
@@ -109,6 +110,21 @@ async def reply_text_key(message, key: str, reply_markup=None):
 # ---------- Команди ----------
 
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if update.effective_chat.type != "private":
+        return  # у групах /start обробляє group.py
+    param = (context.args or [""])[0]
+    if param in ("book", "trial", "pay", "link", "birthday") or param.startswith("ci_"):
+        return  # глибоке посилання — відповідний діалог уже відкрито
+    if param == "my":
+        from flows import my_subscription
+
+        await my_subscription(update, context)
+        return
+    if param == "absent":
+        import absence
+
+        await absence.cmd_absent(update, context)
+        return
     await update.message.reply_text(
         f"🥊 Привіт! Я бот {config.BOT_NAME}.\n\n"
         "Тут можна записатись на тренування чи пробне заняття, подивитись розклад і ціни, "
@@ -491,6 +507,7 @@ def build_app(request=None) -> Application:
     absence.register(app)
     parents.register(app)
     crm.register(app)
+    group.register(app)
 
     # Група 0: загальні команди й меню
     app.add_handler(CommandHandler("start", start))
