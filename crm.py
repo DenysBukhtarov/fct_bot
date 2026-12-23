@@ -15,7 +15,7 @@ from datetime import date, timedelta
 
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup, Update
 from telegram.constants import ParseMode
-from telegram.ext import CallbackQueryHandler, CommandHandler, ContextTypes, filters
+from telegram.ext import CallbackQueryHandler, CommandHandler, ContextTypes, MessageHandler, filters
 
 import config
 import db
@@ -384,8 +384,28 @@ async def cmd_card(update: Update, context: ContextTypes.DEFAULT_TYPE):
         return
     query = " ".join(context.args or []).strip()
     if not query:
-        await update.message.reply_text("Напишіть так: /card Прізвище Ім'я")
+        context.user_data["await_card"] = True
+        context.user_data["in_flow"] = True
+        await update.message.reply_text("🪪 Чию картку показати? Напишіть прізвище та ім'я учня:")
         return
+    await _show_card(update, query)
+
+
+async def card_name_input(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """Ім'я після /card без аргументів."""
+    if not context.user_data.get("await_card"):
+        return
+    context.user_data.pop("await_card", None)
+    context.user_data.pop("in_flow", None)
+    from common import MENU_TEXTS
+
+    text = (update.message.text or "").strip()
+    if not text or text in MENU_TEXTS or not is_owner(update.effective_user.id):
+        return
+    await _show_card(update, text)
+
+
+async def _show_card(update: Update, query: str):
     try:
         sid, data = await _journal()
     except sheets.SheetError as e:
@@ -484,6 +504,7 @@ async def remind(bot) -> int:
 def register(app):
     private = filters.ChatType.PRIVATE
     app.add_handler(CommandHandler("card", cmd_card, filters=private))
+    app.add_handler(MessageHandler(private & filters.TEXT & ~filters.COMMAND, card_name_input), group=20)
     app.add_handler(CommandHandler("funnel", cmd_funnel, filters=private))
     app.add_handler(CommandHandler("gone", cmd_gone, filters=private))
     app.add_handler(CallbackQueryHandler(callback, pattern=r"^crm:(pr|gp:\d+:\d+|k:\d+:\d+|[cnjl]:\d+)$"))

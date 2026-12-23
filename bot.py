@@ -198,6 +198,15 @@ async def private_fallback(update: Update, context: ContextTypes.DEFAULT_TYPE):
     """Будь-який інший текст в особистому чаті — підказка з меню (якщо людина не в діалозі)."""
     if context.user_data.get("in_flow"):
         return
+    text = update.message.text or ""
+    # Команда, скопійована з форматуванням (моноширинний текст), приходить як звичайний текст —
+    # обробляємо її як справжню команду.
+    if text.startswith("/") and len(text) > 1 and text[1:2].isascii() and text[1:2].isalpha():
+        cmd = text.split()[0]
+        d = update.to_dict()
+        d["message"]["entities"] = [{"type": "bot_command", "offset": 0, "length": len(cmd)}]
+        await context.application.process_update(Update.de_json(d, context.bot))
+        return
     await update.message.reply_text(
         "Оберіть пункт меню нижче 👇\nЗапис: 📝 Записатися · Допомога: /help", reply_markup=MAIN_MENU
     )
