@@ -238,10 +238,40 @@ async def run_newmonth(sid: str, meta: dict, month: tuple[int, int]) -> str:
     return "\n".join(lines)
 
 
+async def auto(bot) -> bool:
+    """1-го числа після AUTO_NEWMONTH_TIME — підготувати журнал самостійно і надіслати тренеру звіт."""
+    if not getattr(config, "AUTO_NEWMONTH", True) or not journal.journal_ready():
+        return False
+    now = now_kyiv()
+    hh, mm = getattr(config, "AUTO_NEWMONTH_TIME", (0, 5))
+    if now.day > 3 or (now.day == 1 and (now.hour, now.minute) < (hh, mm)):
+        return False
+    try:
+        st, err = await _state()
+        if err:
+            return False
+        sid, meta, month = st
+        if next_month(month) != (now.year, now.month):
+            return False  # журнал уже поточний або відстає більше ніж на місяць — це вирішує тренер
+        report = await run_newmonth(sid, meta, month)
+    except sheets.SheetError as e:
+        logger.warning("Автоматичний новий місяць: %s", e)
+        if await db.once(f"nm-auto-err:{now.date()}"):
+            kb = InlineKeyboardMarkup([[InlineKeyboardButton("🗓 Підготувати журнал", callback_data="nm:start")]])
+            await notify_admins(bot, f"⚠️ Не вдалося автоматично підготувати журнал: {h(str(e))}\n"
+                                     "Спробую ще раз пізніше, або натисніть кнопку.", reply_markup=kb)
+        return False
+    await db.once(f"nm-remind:{now.year}-{now.month:02d}")  # нагадування вже не потрібне
+    await notify_admins(bot, "🤖 <b>Новий місяць — журнал підготовлено автоматично.</b>\n\n" + report)
+    return True
+
+
 async def remind(bot) -> bool:
     """1–3 числа: якщо журнал ще за минулий місяць — нагадати тренеру (раз на місяць)."""
     if not journal.journal_ready():
         return False
+    if await auto(bot):
+        return True
     now = now_kyiv()
     if now.day > 3 or not (config.MORNING_HOUR <= now.hour < 21):
         return False
