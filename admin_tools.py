@@ -131,6 +131,8 @@ async def admin_help(update: Update, context: ContextTypes.DEFAULT_TYPE):
         "/gone — хто давно не був на тренуванні",
         "/cards — оновити аркуш «Картки учнів» у журналі",
         "/archive [ММ.РРРР] — Excel і PDF-табель за місяць (без дати — за минулий)",
+        "/report — тижневий звіт зараз (сам приходить щонеділі о 20:00)",
+        "/backup — резервна копія бази файлом (сама приходить щонеділі)",
         "",
         "<b>У групі:</b> /poll — опитування «Хто буде на тренуванні», "
         "/warn /unwarn /warns — попередження, /stats — кількість учасників.",
@@ -530,18 +532,7 @@ async def tick(app) -> dict:
                                        reply_markup=kb):
                         done["subs_ended"] += 1
 
-            # 4) Щопонеділка — звіт адміну: статистика + боржники
-            if today.weekday() == 0:
-                iso = today.isocalendar()
-                if await db.once(f"weekly:{iso[0]}-{iso[1]}"):
-                    s = await db.stats(today)
-                    text = (f"🗓 <b>Тижневий звіт</b>\n\n📝 Заявок за тиждень: {s['bookings']} "
-                            f"(пробних: {s['trials']})\n👥 Нових користувачів: {s['users_new']}\n"
-                            f"⏳ Заявок чекають рішення: {s['b_pending']}\n"
-                            f"💳 Оплат чекають перевірки: {s['p_pending']}")
-                    debt = await debtors_text(today)
-                    await notify_admins(bot, text + ("\n\n" + debt if debt else "\n\nБоржників немає 👍"))
-                    done["weekly"] = True
+            # 4) Тижневий звіт — тепер щонеділі ввечері в weekly.py (разом з резервною копією бази)
 
             # 5) Дні народження
             leap = today.year % 4 == 0 and (today.year % 100 != 0 or today.year % 400 == 0)
@@ -582,7 +573,7 @@ async def tick(app) -> dict:
             logger.error("Нагадування з журналу: %s", e)
 
         # 6b) Новий місяць журналу, змагання завтра, атестації (щопонеділка)
-        for key, mod_name in (("newmonth_remind", "newmonth"), ("comp_eve", "comps"), ("attest", "ranks"), ("day_report", "reports"), ("parents", "parents"), ("crm", "crm")):
+        for key, mod_name in (("newmonth_remind", "newmonth"), ("comp_eve", "comps"), ("attest", "ranks"), ("day_report", "reports"), ("parents", "parents"), ("crm", "crm"), ("weekly", "weekly")):
             try:
                 mod = __import__(mod_name)
                 done[key] = await mod.remind(bot)
