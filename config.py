@@ -187,6 +187,10 @@ ARCHIVE_KEEP_MONTHS = 12
 # Тижневий звіт тренеру — щонеділі о цій годині; і резервна копія бази файлом у Telegram
 WEEKLY_REPORT_HOUR = 20
 WEEKLY_BACKUP = True
+# Квитанції батькам в особисті: щойно в журналі з'являється оплата — квитанція підключеним батькам
+RECEIPTS_TO_PARENTS = True
+RECEIPT_ORG = "Fight Club Tornado · Калуш"
+RECEIPT_SIGNER = "тренер Бухтарьов Д. О."
 
 # ==== ОПИТУВАННЯ ====
 POLL_QUESTION = "Хто буде на тренуванні сьогодні?"

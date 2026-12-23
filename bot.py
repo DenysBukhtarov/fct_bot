@@ -43,6 +43,7 @@ import admin_tools
 import absence
 import archive
 import checkin
+import receipts
 import weekly
 import group
 import crm
@@ -512,6 +513,7 @@ def build_app(request=None) -> Application:
     group.register(app)
     archive.register(app)
     weekly.register(app)
+    receipts.register(app)
 
     # Група 0: загальні команди й меню
     app.add_handler(CommandHandler("start", start))
